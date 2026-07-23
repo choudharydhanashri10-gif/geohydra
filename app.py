@@ -61,7 +61,7 @@ def plot_geopotential():
     fig, ax = plt.subplots(figsize=(6, 5))
     x, y = np.linspace(-5, 5, 100), np.linspace(-5, 5, 100)
     X, Y = np.meshgrid(x, y)
-    Z = np.sin(X) * np.cos(Y) + np.random.rand(100, 100) * 0.3 # Simulated AHP Overlay
+    Z = np.sin(X) * np.cos(Y) + np.random.rand(100, 100) * 0.3 
     contour = ax.contourf(X, Y, Z, cmap='RdYlBu', levels=8)
     fig.colorbar(contour, ax=ax, label="Potential Index")
     ax.set_title("Simulated Geopotential Zonation")
@@ -71,8 +71,18 @@ def plot_geopotential():
 def plot_3d_terrain():
     z_data = np.random.normal(loc=300, scale=15, size=(50, 50))
     fig = go.Figure(data=[go.Surface(z=z_data, colorscale='Earth')])
-    fig.update_layout(title='3D Terrain Elevation Model', autosize=True,
-                      margin=dict(l=0, r=0, b=0, t=40))
+    fig.update_layout(title='3D Terrain Elevation Model', autosize=True, margin=dict(l=0, r=0, b=0, t=40))
+    return fig
+
+def plot_selected_area(geom):
+    """Generates a static map of the drawn polygon for the HTML report."""
+    fig, ax = plt.subplots(figsize=(6, 5))
+    gpd.GeoSeries([geom]).plot(ax=ax, facecolor="lightblue", edgecolor="red", linewidth=2, alpha=0.5)
+    ax.set_title("Selected Study Area Footprint")
+    ax.set_xlabel("Longitude")
+    ax.set_ylabel("Latitude")
+    ax.grid(True, linestyle=':', alpha=0.6)
+    plt.tight_layout()
     return fig
 
 # ==========================================
@@ -84,36 +94,52 @@ def fig_to_base64(fig):
     buf.seek(0)
     return base64.b64encode(buf.read()).decode("utf-8")
 
-def generate_html_report(metrics, lineament_fig, rose_fig, geopotential_fig):
+def generate_html_report(area_name, coords, metrics, area_fig, lineament_fig, rose_fig, geopotential_fig):
     html = f"""
     <!DOCTYPE html>
     <html>
     <head>
-        <title>Geohydra Analysis Report</title>
+        <title>Geohydra Analysis Report - {area_name}</title>
         <style>
             body {{ font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin: 40px; color: #333; }}
             .header {{ background-color: #004aad; color: white; padding: 20px; border-radius: 8px; }}
+            .section-title {{ border-bottom: 2px solid #004aad; padding-bottom: 5px; margin-top: 30px; }}
+            .info-box {{ background: #e8f4f8; padding: 15px; border-radius: 8px; margin-bottom: 20px; }}
             .metrics-container {{ display: flex; gap: 20px; margin-top: 20px; }}
             .metric-card {{ background: #f4f7f6; padding: 15px; border-radius: 8px; flex: 1; border-left: 5px solid #004aad; }}
-            .map-grid {{ display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 30px; }}
+            .map-grid {{ display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 20px; }}
             img {{ width: 100%; border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); }}
         </style>
     </head>
     <body>
         <div class="header">
             <h1>🌊 Geohydra Analytical Report</h1>
+            <h2>Study Area: {area_name}</h2>
             <p><strong>Author:</strong> Dhanashri Choudhary | choudharydhanashri10@gmail.com</p>
         </div>
         
-        <h2>1. Extraction Metrics</h2>
+        <h2 class="section-title">1. Location & Geographic Coordinates</h2>
+        <div class="info-box">
+            <p><strong>Bounding Box Coordinates (Longitude, Latitude):</strong></p>
+            <ul>
+                <li><strong>Minimum (SW):</strong> {coords['minx']:.4f}, {coords['miny']:.4f}</li>
+                <li><strong>Maximum (NE):</strong> {coords['maxx']:.4f}, {coords['maxy']:.4f}</li>
+            </ul>
+        </div>
+        
+        <h2 class="section-title">2. Extraction Metrics</h2>
         <div class="metrics-container">
             <div class="metric-card"><h3>Total Lineaments</h3><p>{metrics['total']}</p></div>
             <div class="metric-card"><h3>Lineament Density</h3><p>{metrics['density']} km/km²</p></div>
             <div class="metric-card"><h3>Primary Strike</h3><p>{metrics['strike']}° ({metrics['trend']})</p></div>
         </div>
 
-        <h2>2. Spatial & Structural Maps</h2>
+        <h2 class="section-title">3. Spatial & Structural Maps</h2>
         <div class="map-grid">
+            <div>
+                <h3>Study Area Footprint</h3>
+                <img src="data:image/png;base64,{fig_to_base64(area_fig)}" />
+            </div>
             <div>
                 <h3>Lineament Extraction Map</h3>
                 <img src="data:image/png;base64,{fig_to_base64(lineament_fig)}" />
@@ -136,10 +162,14 @@ def generate_html_report(metrics, lineament_fig, rose_fig, geopotential_fig):
 # 4. SIDEBAR & MAP UI
 # ==========================================
 with st.sidebar:
-    st.header("1. Target Location")
+    st.header("1. Study Area Details")
+    # Added user input for the study area name (e.g., Dhodana nala Miniwatershed)
+    study_area_name = st.text_input("Area Name", value="Nagpur Region Watershed")
+    
+    # Defaulting to Nagpur coordinates
     lat = st.number_input("Latitude", value=21.1458, format="%.4f")
     lon = st.number_input("Longitude", value=79.0882, format="%.4f")
-    zoom = st.slider("Zoom Level", 5, 18, 12)
+    zoom = st.slider("Zoom Level", 5, 18, 11)
     
     st.header("2. Base Layers")
     wms_url = "https://bhuvan-vec2.nrsc.gov.in/bhuvan/wms"
@@ -151,7 +181,7 @@ m = folium.Map(location=[lat, lon], zoom_start=zoom)
 if use_topo:
     folium.TileLayer(
         tiles='https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
-        attr='Map data: © OpenStreetMap, SRTM | Map style: © OpenTopoMap (CC-BY-SA)',
+        attr='Map data: © OpenStreetMap | Style: © OpenTopoMap (CC-BY-SA)',
         name='OpenTopoMap',
         control=True
     ).add_to(m)
@@ -161,12 +191,11 @@ folium.raster_layers.WmsTileLayer(
     fmt="image/png", name=f"Bhuvan: {layer_name}", attr="NRSC Bhuvan"
 ).add_to(m)
 
-# Added Polygon to Draw Options
 draw = Draw(draw_options={'polyline': False, 'polygon': True, 'circle': False, 'marker': False, 'circlemarker': False, 'rectangle': True})
 draw.add_to(m)
 folium.LayerControl().add_to(m)
 
-st.markdown("### 📍 Step 1: Draw a polygon or rectangle on the map to define your study area")
+st.markdown(f"### 📍 Step 1: Draw a polygon on the map to define the {study_area_name}")
 map_output = st_folium(m, width="100%", height=500)
 
 # ==========================================
@@ -178,16 +207,16 @@ if map_output.get("all_drawings") is not None and len(map_output["all_drawings"]
     
     last_drawing = map_output["all_drawings"][-1]
     geom = shape(last_drawing["geometry"])
+    minx, miny, maxx, maxy = geom.bounds  # Extract bounding coordinates
     
     with st.spinner("Extracting parameters and rendering 3D maps..."):
         lineament_gdf = auto_generate_lineaments(geom)
         total_length = lineament_gdf['length_km'].sum()
-        area_sq_km = (geom.bounds[2] - geom.bounds[0]) * 111 * (geom.bounds[3] - geom.bounds[1]) * 111
+        area_sq_km = (maxx - minx) * 111 * (maxy - miny) * 111
         density = total_length / area_sq_km if area_sq_km > 0 else 0
         mean_azimuth = lineament_gdf['azimuth'].mean()
         direction_label = "NE-SW" if 0 <= mean_azimuth <= 90 else "NW-SE"
 
-    # Render Result Cards
     col1, col2, col3, col4 = st.columns(4)
     with col1:
         st.info("📊 Lineament Properties")
@@ -197,16 +226,16 @@ if map_output.get("all_drawings") is not None and len(map_output["all_drawings"]
         st.info("💧 Water Level")
         st.metric("Expected Yield", "Moderate to High")
     with col3:
-        st.info("🗺️ Spatial Layers (AHP)")
+        st.info("🗺️ Spatial Layers")
         st.metric("Geomorphology Wt.", "35%")
     with col4:
         st.info("🧭 Dominant Strike")
         st.metric("Primary Direction", f"{mean_azimuth:.1f}°")
 
-    # Render Static Maps
     st.markdown("### 📈 Generated Maps")
     
-    # Generate Figures
+    # Generate all matplotlib figures
+    fig_area = plot_selected_area(geom)
     fig_lineament, ax_lin = plt.subplots(figsize=(6, 5))
     if not lineament_gdf.empty: lineament_gdf.plot(ax=ax_lin, color='blue', linewidth=1)
     ax_lin.set_title("Clipped Structural Features")
@@ -216,13 +245,11 @@ if map_output.get("all_drawings") is not None and len(map_output["all_drawings"]
     fig_geopotential = plot_geopotential()
     fig_3d = plot_3d_terrain()
 
-    # Display 2D Maps
     map_col1, map_col2, map_col3 = st.columns(3)
     with map_col1: st.pyplot(fig_lineament)
     with map_col2: st.pyplot(fig_rose)
     with map_col3: st.pyplot(fig_geopotential)
 
-    # Display 3D Map
     st.markdown("### ⛰️ 3D Terrain View")
     st.plotly_chart(fig_3d, use_container_width=True)
 
@@ -232,6 +259,7 @@ if map_output.get("all_drawings") is not None and len(map_output["all_drawings"]
     st.divider()
     st.markdown("### 📄 Step 3: Export Deliverables")
     
+    coords_dict = {'minx': minx, 'miny': miny, 'maxx': maxx, 'maxy': maxy}
     metrics_dict = {
         'total': len(lineament_gdf),
         'density': f"{density:.2f}",
@@ -239,12 +267,20 @@ if map_output.get("all_drawings") is not None and len(map_output["all_drawings"]
         'trend': direction_label
     }
     
-    html_report = generate_html_report(metrics_dict, fig_lineament, fig_rose, fig_geopotential)
+    html_report = generate_html_report(
+        area_name=study_area_name,
+        coords=coords_dict,
+        metrics=metrics_dict,
+        area_fig=fig_area,
+        lineament_fig=fig_lineament,
+        rose_fig=fig_rose,
+        geopotential_fig=fig_geopotential
+    )
     
     st.download_button(
         label="📥 Download Full HTML Report",
         data=html_report,
-        file_name="Geohydra_Analysis_Report.html",
+        file_name=f"Geohydra_Report_{study_area_name.replace(' ', '_')}.html",
         mime="text/html",
         type="primary"
     )
