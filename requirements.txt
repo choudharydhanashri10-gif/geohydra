@@ -1,11 +1,11 @@
 streamlit
 folium
 streamlit-folium
-geopandas
+geopandas==0.13.2
 pandas
 numpy
 matplotlib
-shapely
+shapely==2.0.1
 plotly
-contextily
+contextily==1.4.0
 scipy
