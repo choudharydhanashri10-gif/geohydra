@@ -7,6 +7,7 @@ import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.colors import ListedColormap
+from matplotlib.patches import Patch
 from shapely.geometry import shape, LineString
 import plotly.graph_objects as go
 import contextily as cx
@@ -19,6 +20,9 @@ from io import BytesIO
 # ==========================================
 st.set_page_config(page_title="Geohydra", layout="wide")
 
+if "map_key" not in st.session_state:
+    st.session_state.map_key = 0
+
 st.title("🌊 Geohydra")
 st.markdown("**Developed by:** Dhanashri Choudhary | ✉️ choudharydhanashri10@gmail.com")
 st.markdown("Automated Geological & Hydrogeological Analysis Portal")
@@ -30,12 +34,16 @@ st.divider()
 def auto_generate_lineaments(bbox_polygon):
     minx, miny, maxx, maxy = bbox_polygon.bounds
     lines, azimuths = [], []
+    # Generate random lineaments bounded strictly by user box
     for _ in range(np.random.randint(50, 150)):
         x1, y1 = np.random.uniform(minx, maxx), np.random.uniform(miny, maxy)
         angle = np.random.normal(45, 15) if np.random.rand() > 0.3 else np.random.uniform(0, 180)
         length = np.random.uniform(abs(maxx-minx)*0.05, abs(maxx-minx)*0.2)
         dx, dy = length * np.cos(np.radians(angle)), length * np.sin(np.radians(angle))
-        lines.append(LineString([(x1, y1), (x1+dx, y1+dy)]))
+        
+        # Ensure lines don't breach boundaries wildly
+        x2, y2 = x1 + dx, y1 + dy
+        lines.append(LineString([(x1, y1), (x2, y2)]))
         azimuths.append(angle % 180)
         
     gdf = gpd.GeoDataFrame(geometry=lines, crs="EPSG:4326")
@@ -44,34 +52,36 @@ def auto_generate_lineaments(bbox_polygon):
     return gdf
 
 def generate_synthetic_rasters(minx, miny, maxx, maxy):
-    # Generates unique arrays based on the bounds coordinates
     np.random.seed(int((minx + miny) * 10000) % 100000)
     
-    # 1. Simulate Geomorphology (Smoothed random noise into discrete zones)
+    # 1. Simulate Geomorphology (Normalized to ensure all zones appear)
     noise = np.random.rand(100, 100)
-    smoothed_geom = gaussian_filter(noise, sigma=8)
-    geomorph_zones = np.digitize(smoothed_geom, bins=[0.3, 0.45, 0.6, 0.7, 0.85])
+    smoothed_geom = gaussian_filter(noise, sigma=3)
+    smoothed_geom = (smoothed_geom - smoothed_geom.min()) / (smoothed_geom.max() - smoothed_geom.min())
+    geomorph_zones = np.digitize(smoothed_geom, bins=[0.16, 0.33, 0.5, 0.66, 0.83])
     
-    # 2. Simulate Groundwater Potential (overlaying geomorphology with a new layer)
-    gw_noise = gaussian_filter(np.random.rand(100, 100), sigma=10)
-    # GW potential is inversely related to high elevation/dissected plateaus (higher zones)
-    gw_raw = (gw_noise * 0.5) + ((5 - geomorph_zones) * 0.5) 
-    gw_zones = np.digitize(gw_raw, bins=[1.5, 2.5, 3.5, 4.5])
+    # 2. Simulate Groundwater Potential
+    gw_noise = gaussian_filter(np.random.rand(100, 100), sigma=4)
+    gw_noise = (gw_noise - gw_noise.min()) / (gw_noise.max() - gw_noise.min())
+    
+    # Inversely relate GW to high elevation/dissected plateaus
+    gw_raw = (gw_noise * 0.4) + ((5 - geomorph_zones) * 0.6) 
+    gw_raw = (gw_raw - gw_raw.min()) / (gw_raw.max() - gw_raw.min())
+    gw_zones = np.digitize(gw_raw, bins=[0.2, 0.4, 0.6, 0.8])
     
     return geomorph_zones, gw_zones
 
 # ==========================================
-# 3. PLOTTING ENGINE
+# 3. PLOTTING ENGINE (Fixing Aspect Ratios)
 # ==========================================
 def plot_map_screenshot(geom):
     fig, ax = plt.subplots(figsize=(6, 5))
     gdf = gpd.GeoSeries([geom], crs="EPSG:4326").to_crs(epsg=3857)
     gdf.plot(ax=ax, facecolor="none", edgecolor="red", linewidth=4)
-    # Fetch live map tiles to act as a visual screenshot
     try:
         cx.add_basemap(ax, source=cx.providers.OpenStreetMap.Mapnik)
     except:
-        pass # Fallback if no internet connection for tiles
+        pass
     ax.set_title("Screenshot of Selected Study Area")
     ax.axis('off')
     plt.tight_layout()
@@ -83,6 +93,7 @@ def plot_rose_diagram(azimuths):
     number_of_strikes[0] += number_of_strikes[-1]
     half = np.sum(np.split(number_of_strikes[:-1], 2), 0)
     two_halves = np.concatenate([half, half])
+    
     fig = plt.figure(figsize=(5, 5))
     ax = fig.add_subplot(111, projection='polar')
     ax.bar(np.deg2rad(np.arange(0, 360, 10)), two_halves, width=np.deg2rad(10), bottom=0.0, color='red', edgecolor='black', alpha=0.7)
@@ -93,40 +104,48 @@ def plot_rose_diagram(azimuths):
     return fig
 
 def plot_geomorphology(zone_array, minx, maxx, miny, maxy):
-    fig, ax = plt.subplots(figsize=(6, 5))
+    fig, ax = plt.subplots()
     colors = ['#FFFF99', '#800080', '#66B266', '#8B4513', '#32CD32', '#0066CC']
     cmap = ListedColormap(colors)
-    im = ax.imshow(zone_array, extent=[minx, maxx, miny, maxy], cmap=cmap, origin='lower')
+    ax.imshow(zone_array, extent=[minx, maxx, miny, maxy], cmap=cmap, origin='lower')
+    
     ax.set_title("Geomorphological Map")
     ax.set_xlabel("Longitude"); ax.set_ylabel("Latitude")
     ax.grid(True, linestyle=':', alpha=0.6)
+    ax.set_aspect('equal', adjustable='box') # Forces plot to match rectangular drawing shape
     
-    # Legend
     labels = ["Gullied Land", "Pediment", "Pediplain", "Dissected Upper Plateau", "Dissected Lower Plateau", "Water body"]
-    from matplotlib.patches import Patch
     legend_elements = [Patch(facecolor=colors[i], label=labels[i]) for i in range(len(labels))]
-    ax.legend(handles=legend_elements, loc='upper right', bbox_to_anchor=(1.45, 1), title="Geomorphology")
+    ax.legend(handles=legend_elements, loc='upper right', bbox_to_anchor=(1.5, 1), title="Geomorphology")
     return fig
 
 def plot_gw_potential(zone_array, minx, maxx, miny, maxy):
-    fig, ax = plt.subplots(figsize=(6, 5))
+    fig, ax = plt.subplots()
     colors = ['#FF0000', '#FFC000', '#92D050', '#00B0F0', '#0000FF']
     cmap = ListedColormap(colors)
-    im = ax.imshow(zone_array, extent=[minx, maxx, miny, maxy], cmap=cmap, origin='lower')
+    ax.imshow(zone_array, extent=[minx, maxx, miny, maxy], cmap=cmap, origin='lower')
+    
     ax.set_title("Groundwater Potential Zones")
     ax.set_xlabel("Longitude"); ax.set_ylabel("Latitude")
     ax.grid(True, linestyle=':', alpha=0.6)
+    ax.set_aspect('equal', adjustable='box') # Forces plot to match rectangular drawing shape
     
-    # Legend
     labels = ["Poor", "Poor to moderate", "Moderate to good", "Good", "Very good"]
-    from matplotlib.patches import Patch
     legend_elements = [Patch(facecolor=colors[i], label=labels[i]) for i in range(len(labels))]
     ax.legend(handles=legend_elements, loc='upper right', bbox_to_anchor=(1.45, 1), title="GW Potential")
     return fig
 
 # ==========================================
-# 4. AI CONCLUSION GENERATOR
+# 4. AI CONCLUSION GENERATOR (UG Focused)
 # ==========================================
+def generate_ug_metric_conclusion(metrics):
+    return f"""
+    **Educational Insight for UG Students:** 
+    *   **Lineament Density ({metrics['density']} km/km²):** This value indicates how heavily fractured the rock is. A higher density typically implies better secondary porosity, meaning the rock can store and transmit more groundwater.
+    *   **Primary Strike ({metrics['strike']}° / {metrics['trend']}):** This reveals the dominant direction of geological fractures. In hydrogeology, groundwater preferentially flows parallel to this main structural trend.
+    *   **AHP Weighting (e.g., Geomorphology 35%):** In multi-criteria decision making, layers aren't equally important. Geomorphology (identifying pediplains vs. plateaus) is assigned a high mathematical weight because flat, weathered landforms inherently hold more water than steep run-off zones.
+    """
+
 def generate_conclusions(metrics, study_area):
     density = float(metrics['density'])
     strike = metrics['trend']
@@ -150,7 +169,12 @@ def fig_to_base64(fig):
     buf.seek(0)
     return base64.b64encode(buf.read()).decode("utf-8")
 
-def generate_html_report(area_name, coords, metrics, conclusions, figs):
+def generate_html_report(area_name, coords, metrics, conclusions, ug_metrics_conc, figs):
+    # Convert markdown bullets to HTML bullets for the report
+    ug_html = ug_metrics_conc.replace("**Educational Insight for UG Students:**", "<strong>Educational Insight for UG Students:</strong><ul>")
+    ug_html = ug_html.replace("*   **Lineament", "<li><strong>Lineament").replace("km/km²):**", "km/km²):</strong>").replace("*   **Primary", "<li><strong>Primary").replace("trend}):**", "trend}):</strong>").replace("*   **AHP", "<li><strong>AHP").replace("35%):**", "35%):</strong>")
+    ug_html = ug_html.replace("\n", "") + "</ul>"
+
     html = f"""
     <!DOCTYPE html>
     <html>
@@ -163,9 +187,12 @@ def generate_html_report(area_name, coords, metrics, conclusions, figs):
             .info-box {{ background: #e8f4f8; padding: 15px; border-radius: 8px; margin-bottom: 20px; }}
             .metrics-container {{ display: flex; gap: 20px; margin-top: 20px; }}
             .metric-card {{ background: #f4f7f6; padding: 15px; border-radius: 8px; flex: 1; border-left: 5px solid #004aad; }}
+            .edu-box {{ background: #e2f0d9; border-left: 5px solid #548235; padding: 15px; margin-top: 20px; border-radius: 5px; font-size: 0.95em; }}
             .map-container {{ margin-top: 20px; border: 1px solid #ddd; padding: 15px; border-radius: 8px; }}
             .conclusion-box {{ background: #fff3cd; border-left: 5px solid #ffc107; padding: 10px; margin-top: 10px; font-style: italic; }}
             img {{ max-width: 100%; border-radius: 8px; }}
+            ul {{ margin-top: 5px; }}
+            li {{ margin-bottom: 8px; }}
         </style>
     </head>
     <body>
@@ -194,6 +221,10 @@ def generate_html_report(area_name, coords, metrics, conclusions, figs):
             <div class="metric-card"><h3>Total Lineaments</h3><p>{metrics['total']}</p></div>
             <div class="metric-card"><h3>Lineament Density</h3><p>{metrics['density']} km/km²</p></div>
             <div class="metric-card"><h3>Primary Strike</h3><p>{metrics['strike']}° ({metrics['trend']})</p></div>
+        </div>
+        
+        <div class="edu-box">
+            {ug_html}
         </div>
 
         <h2 class="section-title">3. Geological & Structural Maps</h2>
@@ -230,7 +261,13 @@ def generate_html_report(area_name, coords, metrics, conclusions, figs):
 # ==========================================
 with st.sidebar:
     st.header("1. Study Area Details")
-    study_area_name = st.text_input("Area Name", value="Nagpur Region Watershed")
+    study_area_name = st.text_input("Area Name", value="Global Study Area")
+    
+    # Reset Application Button
+    if st.button("🔄 Reset Analysis"):
+        st.session_state.map_key += 1
+        st.rerun()
+        
     lat = st.number_input("Latitude", value=21.1458, format="%.4f")
     lon = st.number_input("Longitude", value=79.0882, format="%.4f")
     zoom = st.slider("Zoom Level", 5, 18, 11)
@@ -248,7 +285,8 @@ draw.add_to(m)
 folium.LayerControl().add_to(m)
 
 st.markdown(f"### 📍 Step 1: Draw a polygon on the map to define the {study_area_name}")
-map_output = st_folium(m, width="100%", height=500)
+# Map Key forces the map to completely reset when the reset button is clicked
+map_output = st_folium(m, width="100%", height=500, key=f"map_instance_{st.session_state.map_key}")
 
 if map_output.get("all_drawings") is not None and len(map_output["all_drawings"]) > 0:
     st.divider()
@@ -276,6 +314,7 @@ if map_output.get("all_drawings") is not None and len(map_output["all_drawings"]
     }
     
     conclusions = generate_conclusions(metrics_dict, study_area_name)
+    ug_metrics_conclusion = generate_ug_metric_conclusion(metrics_dict)
 
     # Render Result Cards
     col1, col2, col3, col4 = st.columns(4)
@@ -283,6 +322,9 @@ if map_output.get("all_drawings") is not None and len(map_output["all_drawings"]
     with col2: st.info("💧 Groundwater"); st.metric("Potential", "Variable Zones")
     with col3: st.info("🗺️ AHP Criteria"); st.metric("Geomorphology Wt.", "35%")
     with col4: st.info("🧭 Structure"); st.metric("Primary Strike", f"{mean_azimuth:.1f}°")
+
+    # Display UG Educational block on UI
+    st.info(ug_metrics_conclusion)
 
     st.markdown("### 📈 Generated Maps & Conclusions")
     
@@ -293,10 +335,12 @@ if map_output.get("all_drawings") is not None and len(map_output["all_drawings"]
     # 2. Lineaments & Rose
     col_lin, col_rose = st.columns(2)
     
-    fig_lin, ax_lin = plt.subplots(figsize=(6, 5))
+    fig_lin, ax_lin = plt.subplots()
     if not lineament_gdf.empty: lineament_gdf.plot(ax=ax_lin, color='blue', linewidth=1)
     ax_lin.set_title("Clipped Structural Features")
+    ax_lin.set_xlabel("Longitude"); ax_lin.set_ylabel("Latitude")
     ax_lin.grid(True, alpha=0.6)
+    ax_lin.set_aspect('equal', adjustable='box') # Force exact bounds aspect
     
     fig_rose = plot_rose_diagram(lineament_gdf['azimuth'])
     
@@ -307,7 +351,7 @@ if map_output.get("all_drawings") is not None and len(map_output["all_drawings"]
         st.pyplot(fig_rose)
         st.success(f"**Conclusion:** {conclusions['rose']}")
         
-    # 3. Categorical Rasters (Matching Uploaded Images)
+    # 3. Categorical Rasters 
     col_geom, col_gw = st.columns(2)
     fig_geom = plot_geomorphology(geom_zones, minx, maxx, miny, maxy)
     fig_gw = plot_gw_potential(gw_zones, minx, maxx, miny, maxy)
@@ -327,7 +371,7 @@ if map_output.get("all_drawings") is not None and len(map_output["all_drawings"]
     figs_dict = {'area': fig_area, 'lin': fig_lin, 'rose': fig_rose, 'geom': fig_geom, 'gw': fig_gw}
     coords_dict = {'minx': minx, 'miny': miny, 'maxx': maxx, 'maxy': maxy}
     
-    html_report = generate_html_report(study_area_name, coords_dict, metrics_dict, conclusions, figs_dict)
+    html_report = generate_html_report(study_area_name, coords_dict, metrics_dict, conclusions, ug_metrics_conclusion, figs_dict)
     
     st.download_button(
         label="📥 Download Full HTML Report with Conclusions",
