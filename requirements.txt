@@ -7,4 +7,3 @@ matplotlib
 shapely
 plotly
 scipy
-geopandas
