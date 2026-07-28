@@ -1,10 +1,10 @@
 streamlit
 folium
 streamlit-folium
-geopandas
 pandas
 numpy
 matplotlib
 shapely
 plotly
 scipy
+geopandas
