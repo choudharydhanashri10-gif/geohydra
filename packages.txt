@@ -1,5 +1,5 @@
-libgeos-dev
-libproj-dev
 gdal-bin
 libgdal-dev
+libgeos-dev
+libproj-dev
 spatialindex-dev
