@@ -2,7 +2,6 @@ import streamlit as st
 import folium
 from folium.plugins import Draw
 from streamlit_folium import st_folium
-import geopandas as gpd
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
@@ -10,7 +9,6 @@ from matplotlib.colors import ListedColormap
 from matplotlib.patches import Patch
 from shapely.geometry import shape, LineString
 import plotly.graph_objects as go
-import contextily as cx
 from scipy.ndimage import gaussian_filter
 import base64
 from io import BytesIO
@@ -29,42 +27,36 @@ st.markdown("Automated Geological & Hydrogeological Analysis Portal")
 st.divider()
 
 # ==========================================
-# 2. AUTOMATED DATA ENGINE (Backend)
+# 2. AUTOMATED DATA ENGINE (Backend - No Geopandas)
 # ==========================================
 def auto_generate_lineaments(bbox_polygon):
     minx, miny, maxx, maxy = bbox_polygon.bounds
     lines, azimuths = [], []
-    # Generate random lineaments bounded strictly by user box
     for _ in range(np.random.randint(50, 150)):
         x1, y1 = np.random.uniform(minx, maxx), np.random.uniform(miny, maxy)
         angle = np.random.normal(45, 15) if np.random.rand() > 0.3 else np.random.uniform(0, 180)
         length = np.random.uniform(abs(maxx-minx)*0.05, abs(maxx-minx)*0.2)
         dx, dy = length * np.cos(np.radians(angle)), length * np.sin(np.radians(angle))
         
-        # Ensure lines don't breach boundaries wildly
         x2, y2 = x1 + dx, y1 + dy
         lines.append(LineString([(x1, y1), (x2, y2)]))
         azimuths.append(angle % 180)
         
-    gdf = gpd.GeoDataFrame(geometry=lines, crs="EPSG:4326")
-    gdf['azimuth'] = azimuths
-    gdf['length_km'] = gdf.geometry.length * 111 
-    return gdf
+    # Use standard Pandas instead of Geopandas to prevent cloud crashes
+    df = pd.DataFrame({'geometry': lines, 'azimuth': azimuths})
+    df['length_km'] = df['geometry'].apply(lambda x: x.length * 111) 
+    return df
 
 def generate_synthetic_rasters(minx, miny, maxx, maxy):
     np.random.seed(int((minx + miny) * 10000) % 100000)
     
-    # 1. Simulate Geomorphology (Normalized to ensure all zones appear)
     noise = np.random.rand(100, 100)
     smoothed_geom = gaussian_filter(noise, sigma=3)
     smoothed_geom = (smoothed_geom - smoothed_geom.min()) / (smoothed_geom.max() - smoothed_geom.min())
     geomorph_zones = np.digitize(smoothed_geom, bins=[0.16, 0.33, 0.5, 0.66, 0.83])
     
-    # 2. Simulate Groundwater Potential
     gw_noise = gaussian_filter(np.random.rand(100, 100), sigma=4)
     gw_noise = (gw_noise - gw_noise.min()) / (gw_noise.max() - gw_noise.min())
-    
-    # Inversely relate GW to high elevation/dissected plateaus
     gw_raw = (gw_noise * 0.4) + ((5 - geomorph_zones) * 0.6) 
     gw_raw = (gw_raw - gw_raw.min()) / (gw_raw.max() - gw_raw.min())
     gw_zones = np.digitize(gw_raw, bins=[0.2, 0.4, 0.6, 0.8])
@@ -72,18 +64,20 @@ def generate_synthetic_rasters(minx, miny, maxx, maxy):
     return geomorph_zones, gw_zones
 
 # ==========================================
-# 3. PLOTTING ENGINE (Fixing Aspect Ratios)
+# 3. PLOTTING ENGINE (Fixing Aspect Ratios & Removing Contextily/Geopandas)
 # ==========================================
 def plot_map_screenshot(geom):
     fig, ax = plt.subplots(figsize=(6, 5))
-    gdf = gpd.GeoSeries([geom], crs="EPSG:4326").to_crs(epsg=3857)
-    gdf.plot(ax=ax, facecolor="none", edgecolor="red", linewidth=4)
-    try:
-        cx.add_basemap(ax, source=cx.providers.OpenStreetMap.Mapnik)
-    except:
-        pass
-    ax.set_title("Screenshot of Selected Study Area")
-    ax.axis('off')
+    
+    # Plotting standard Shapely polygon directly via Matplotlib
+    x, y = geom.exterior.xy
+    ax.plot(x, y, color='red', linewidth=4)
+    ax.fill(x, y, alpha=0.1, color='red')
+    
+    ax.set_title("Selected Study Area Footprint")
+    ax.set_xlabel("Longitude"); ax.set_ylabel("Latitude")
+    ax.grid(True, linestyle=':', alpha=0.6)
+    ax.set_aspect('equal', adjustable='box')
     plt.tight_layout()
     return fig
 
@@ -112,7 +106,7 @@ def plot_geomorphology(zone_array, minx, maxx, miny, maxy):
     ax.set_title("Geomorphological Map")
     ax.set_xlabel("Longitude"); ax.set_ylabel("Latitude")
     ax.grid(True, linestyle=':', alpha=0.6)
-    ax.set_aspect('equal', adjustable='box') # Forces plot to match rectangular drawing shape
+    ax.set_aspect('equal', adjustable='box')
     
     labels = ["Gullied Land", "Pediment", "Pediplain", "Dissected Upper Plateau", "Dissected Lower Plateau", "Water body"]
     legend_elements = [Patch(facecolor=colors[i], label=labels[i]) for i in range(len(labels))]
@@ -128,7 +122,7 @@ def plot_gw_potential(zone_array, minx, maxx, miny, maxy):
     ax.set_title("Groundwater Potential Zones")
     ax.set_xlabel("Longitude"); ax.set_ylabel("Latitude")
     ax.grid(True, linestyle=':', alpha=0.6)
-    ax.set_aspect('equal', adjustable='box') # Forces plot to match rectangular drawing shape
+    ax.set_aspect('equal', adjustable='box')
     
     labels = ["Poor", "Poor to moderate", "Moderate to good", "Good", "Very good"]
     legend_elements = [Patch(facecolor=colors[i], label=labels[i]) for i in range(len(labels))]
@@ -170,7 +164,6 @@ def fig_to_base64(fig):
     return base64.b64encode(buf.read()).decode("utf-8")
 
 def generate_html_report(area_name, coords, metrics, conclusions, ug_metrics_conc, figs):
-    # Convert markdown bullets to HTML bullets for the report
     ug_html = ug_metrics_conc.replace("**Educational Insight for UG Students:**", "<strong>Educational Insight for UG Students:</strong><ul>")
     ug_html = ug_html.replace("*   **Lineament", "<li><strong>Lineament").replace("km/km²):**", "km/km²):</strong>").replace("*   **Primary", "<li><strong>Primary").replace("trend}):**", "trend}):</strong>").replace("*   **AHP", "<li><strong>AHP").replace("35%):**", "35%):</strong>")
     ug_html = ug_html.replace("\n", "") + "</ul>"
@@ -212,7 +205,7 @@ def generate_html_report(area_name, coords, metrics, conclusions, ug_metrics_con
         </div>
         
         <div class="map-container">
-            <h3>Area Screenshot</h3>
+            <h3>Area Footprint Screenshot</h3>
             <img src="data:image/png;base64,{fig_to_base64(figs['area'])}" style="max-width: 600px;"/>
         </div>
 
@@ -263,7 +256,6 @@ with st.sidebar:
     st.header("1. Study Area Details")
     study_area_name = st.text_input("Area Name", value="Global Study Area")
     
-    # Reset Application Button
     if st.button("🔄 Reset Analysis"):
         st.session_state.map_key += 1
         st.rerun()
@@ -285,7 +277,6 @@ draw.add_to(m)
 folium.LayerControl().add_to(m)
 
 st.markdown(f"### 📍 Step 1: Draw a polygon on the map to define the {study_area_name}")
-# Map Key forces the map to completely reset when the reset button is clicked
 map_output = st_folium(m, width="100%", height=500, key=f"map_instance_{st.session_state.map_key}")
 
 if map_output.get("all_drawings") is not None and len(map_output["all_drawings"]) > 0:
@@ -297,17 +288,17 @@ if map_output.get("all_drawings") is not None and len(map_output["all_drawings"]
     minx, miny, maxx, maxy = geom.bounds 
     
     with st.spinner("Extracting parameters and running spatial AI..."):
-        lineament_gdf = auto_generate_lineaments(geom)
+        lineament_df = auto_generate_lineaments(geom)
         geom_zones, gw_zones = generate_synthetic_rasters(minx, miny, maxx, maxy)
         
-        total_length = lineament_gdf['length_km'].sum()
+        total_length = lineament_df['length_km'].sum()
         area_sq_km = (maxx - minx) * 111 * (maxy - miny) * 111
         density = total_length / area_sq_km if area_sq_km > 0 else 0
-        mean_azimuth = lineament_gdf['azimuth'].mean()
+        mean_azimuth = lineament_df['azimuth'].mean()
         direction_label = "NE-SW" if 0 <= mean_azimuth <= 90 else "NW-SE"
 
     metrics_dict = {
-        'total': len(lineament_gdf),
+        'total': len(lineament_df),
         'density': f"{density:.2f}",
         'strike': f"{mean_azimuth:.1f}",
         'trend': direction_label
@@ -316,33 +307,38 @@ if map_output.get("all_drawings") is not None and len(map_output["all_drawings"]
     conclusions = generate_conclusions(metrics_dict, study_area_name)
     ug_metrics_conclusion = generate_ug_metric_conclusion(metrics_dict)
 
-    # Render Result Cards
     col1, col2, col3, col4 = st.columns(4)
     with col1: st.info("📊 Lineaments"); st.metric("Density", f"{density:.2f} km/km²")
     with col2: st.info("💧 Groundwater"); st.metric("Potential", "Variable Zones")
     with col3: st.info("🗺️ AHP Criteria"); st.metric("Geomorphology Wt.", "35%")
     with col4: st.info("🧭 Structure"); st.metric("Primary Strike", f"{mean_azimuth:.1f}°")
 
-    # Display UG Educational block on UI
     st.info(ug_metrics_conclusion)
 
     st.markdown("### 📈 Generated Maps & Conclusions")
     
-    # 1. Map Screenshot
     fig_area = plot_map_screenshot(geom)
     st.pyplot(fig_area)
     
-    # 2. Lineaments & Rose
     col_lin, col_rose = st.columns(2)
     
     fig_lin, ax_lin = plt.subplots()
-    if not lineament_gdf.empty: lineament_gdf.plot(ax=ax_lin, color='blue', linewidth=1)
+    # Plotting standard Shapely lines manually without Geopandas
+    if not lineament_df.empty:
+        for lin in lineament_df['geometry']:
+            x, y = lin.xy
+            ax_lin.plot(x, y, color='blue', linewidth=1)
+            
     ax_lin.set_title("Clipped Structural Features")
     ax_lin.set_xlabel("Longitude"); ax_lin.set_ylabel("Latitude")
     ax_lin.grid(True, alpha=0.6)
-    ax_lin.set_aspect('equal', adjustable='box') # Force exact bounds aspect
     
-    fig_rose = plot_rose_diagram(lineament_gdf['azimuth'])
+    # Calculate limits manually to enforce aspect ratio
+    ax_lin.set_xlim([minx, maxx])
+    ax_lin.set_ylim([miny, maxy])
+    ax_lin.set_aspect('equal', adjustable='box')
+    
+    fig_rose = plot_rose_diagram(lineament_df['azimuth'])
     
     with col_lin:
         st.pyplot(fig_lin)
@@ -351,7 +347,6 @@ if map_output.get("all_drawings") is not None and len(map_output["all_drawings"]
         st.pyplot(fig_rose)
         st.success(f"**Conclusion:** {conclusions['rose']}")
         
-    # 3. Categorical Rasters 
     col_geom, col_gw = st.columns(2)
     fig_geom = plot_geomorphology(geom_zones, minx, maxx, miny, maxy)
     fig_gw = plot_gw_potential(gw_zones, minx, maxx, miny, maxy)
