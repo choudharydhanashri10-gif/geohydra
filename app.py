@@ -29,7 +29,7 @@ st.markdown("Automated Geological & Hydrogeological Analysis Portal")
 st.divider()
 
 # ==========================================
-# 2. PURE PYTHON TILE FETCHER (Replaces Contextily)
+# 2. PURE PYTHON HD TILE FETCHER (Dynamic Zoom)
 # ==========================================
 def deg2num(lat_deg, lon_deg, zoom):
     lat_rad = math.radians(lat_deg)
@@ -45,19 +45,31 @@ def num2deg(xtile, ytile, zoom):
     lat_deg = math.degrees(lat_rad)
     return (lat_deg, lon_deg)
 
-def fetch_osm_basemap(minx, miny, maxx, maxy, zoom=13):
-    """Fetches real map tiles without needing heavy C++ libraries."""
+def calculate_optimal_zoom(minx, maxx):
+    """Dynamically calculates the perfect zoom level for HD resolution based on area size."""
+    width_deg = maxx - minx
+    if width_deg <= 0: return 13
+    # Math to ensure the bounding box always covers ~2 to 4 high-res tiles
+    zoom = int(math.log2(360.0 / width_deg)) + 1
+    # Cap zoom at 18 to prevent 404 errors from OpenStreetMap, and min 5 for global views
+    return max(5, min(zoom, 18))
+
+def fetch_osm_basemap(minx, miny, maxx, maxy):
+    """Fetches high-resolution map tiles dynamically based on area size."""
+    zoom = calculate_optimal_zoom(minx, maxx)
+    
     x0, y0 = deg2num(maxy, minx, zoom)
     x1, y1 = deg2num(miny, maxx, zoom)
     
-    # Prevent crashing if user draws a massive box
-    if (x1 - x0) * (y1 - y0) > 25:
+    # Safety limiter: If resolution calculates >36 tiles (too heavy for server), zoom out a level
+    while (x1 - x0 + 1) * (y1 - y0 + 1) > 36 and zoom > 5:
         zoom -= 1
         x0, y0 = deg2num(maxy, minx, zoom)
         x1, y1 = deg2num(miny, maxx, zoom)
 
     img = Image.new('RGB', ((x1-x0+1)*256, (y1-y0+1)*256))
     headers = {'User-Agent': 'GeohydraApp/1.0'}
+    
     for x in range(x0, x1+1):
         for y in range(y0, y1+1):
             url = f"https://tile.openstreetmap.org/{zoom}/{x}/{y}.png"
@@ -66,7 +78,7 @@ def fetch_osm_basemap(minx, miny, maxx, maxy, zoom=13):
                 tile = Image.open(BytesIO(resp.content))
                 img.paste(tile, ((x-x0)*256, (y-y0)*256))
             except:
-                pass
+                pass # Skip failed tiles gracefully
                 
     lat_max, lon_min = num2deg(x0, y0, zoom)
     lat_min, lon_max = num2deg(x1+1, y1+1, zoom)
@@ -112,7 +124,6 @@ def get_dynamic_figsize(minx, miny, maxx, maxy, base_width=6):
     """Calculates true aspect ratio so the map matches the user's rectangle."""
     aspect_ratio = (maxy - miny) / (maxx - minx)
     fig_height = base_width * aspect_ratio
-    # Constrain it so it doesn't break the web layout
     fig_height = max(3.0, min(fig_height, 8.0)) 
     return (base_width, fig_height)
 
@@ -121,25 +132,26 @@ def get_dynamic_figsize(minx, miny, maxx, maxy, base_width=6):
 # ==========================================
 def plot_map_screenshot(geom, minx, miny, maxx, maxy):
     figsize = get_dynamic_figsize(minx, miny, maxx, maxy)
-    fig, ax = plt.subplots(figsize=figsize)
+    # Increase DPI for sharper map rendering
+    fig, ax = plt.subplots(figsize=figsize, dpi=150) 
     
-    # 1. Plot the real map background
+    # Plot HD map background
     try:
         img, extent = fetch_osm_basemap(minx, miny, maxx, maxy)
         ax.imshow(img, extent=extent)
-    except:
-        pass # Failsafe if internet connection drops
+    except Exception as e:
+        pass # Failsafe
         
-    # 2. Plot the user's exact polygon
+    # Plot user's polygon
     x, y = geom.exterior.xy
     ax.plot(x, y, color='red', linewidth=3)
     ax.fill(x, y, alpha=0.15, color='red')
     
-    ax.set_title("Selected Study Area Footprint")
+    ax.set_title("Selected Study Area Footprint", pad=15)
     
-    # 3. Lock the axes tightly to the user's box
-    padding_x = (maxx - minx) * 0.05
-    padding_y = (maxy - miny) * 0.05
+    # Tight bounds matching aspect ratio
+    padding_x = (maxx - minx) * 0.02
+    padding_y = (maxy - miny) * 0.02
     ax.set_xlim(minx - padding_x, maxx + padding_x)
     ax.set_ylim(miny - padding_y, maxy + padding_y)
     ax.set_aspect('equal', adjustable='box')
@@ -154,7 +166,7 @@ def plot_rose_diagram(azimuths):
     half = np.sum(np.split(number_of_strikes[:-1], 2), 0)
     two_halves = np.concatenate([half, half])
     
-    fig = plt.figure(figsize=(5, 5))
+    fig = plt.figure(figsize=(5, 5), dpi=120)
     ax = fig.add_subplot(111, projection='polar')
     ax.bar(np.deg2rad(np.arange(0, 360, 10)), two_halves, width=np.deg2rad(10), bottom=0.0, color='red', edgecolor='black', alpha=0.7)
     ax.set_theta_zero_location('N')
@@ -165,7 +177,7 @@ def plot_rose_diagram(azimuths):
 
 def plot_geomorphology(zone_array, minx, maxx, miny, maxy):
     figsize = get_dynamic_figsize(minx, miny, maxx, maxy)
-    fig, ax = plt.subplots(figsize=figsize)
+    fig, ax = plt.subplots(figsize=figsize, dpi=120)
     colors = ['#FFFF99', '#800080', '#66B266', '#8B4513', '#32CD32', '#0066CC']
     cmap = ListedColormap(colors)
     ax.imshow(zone_array, extent=[minx, maxx, miny, maxy], cmap=cmap, origin='lower')
@@ -185,7 +197,7 @@ def plot_geomorphology(zone_array, minx, maxx, miny, maxy):
 
 def plot_gw_potential(zone_array, minx, maxx, miny, maxy):
     figsize = get_dynamic_figsize(minx, miny, maxx, maxy)
-    fig, ax = plt.subplots(figsize=figsize)
+    fig, ax = plt.subplots(figsize=figsize, dpi=120)
     colors = ['#FF0000', '#FFC000', '#92D050', '#00B0F0', '#0000FF']
     cmap = ListedColormap(colors)
     ax.imshow(zone_array, extent=[minx, maxx, miny, maxy], cmap=cmap, origin='lower')
@@ -362,7 +374,7 @@ if map_output.get("all_drawings") is not None and len(map_output["all_drawings"]
     geom = shape(last_drawing["geometry"])
     minx, miny, maxx, maxy = geom.bounds 
     
-    with st.spinner("Extracting parameters and running spatial AI..."):
+    with st.spinner("Extracting high-resolution parameters and running spatial AI..."):
         lineament_df = auto_generate_lineaments(geom)
         geom_zones, gw_zones = generate_synthetic_rasters(minx, miny, maxx, maxy)
         
@@ -388,20 +400,17 @@ if map_output.get("all_drawings") is not None and len(map_output["all_drawings"]
     with col3: st.info("🗺️ AHP Criteria"); st.metric("Geomorphology Wt.", "35%")
     with col4: st.info("🧭 Structure"); st.metric("Primary Strike", f"{mean_azimuth:.1f}°")
 
-    # Display the explicit UG conclusion block right beneath the results
     st.success(ug_metrics_conclusion)
 
     st.markdown("### 📈 Generated Maps")
     
-    # Generate Map Screenshot
     fig_area = plot_map_screenshot(geom, minx, miny, maxx, maxy)
     st.pyplot(fig_area)
     
     col_lin, col_rose = st.columns(2)
     
-    # Calculate correct aspect size for lineament plot
     lin_figsize = get_dynamic_figsize(minx, miny, maxx, maxy)
-    fig_lin, ax_lin = plt.subplots(figsize=lin_figsize)
+    fig_lin, ax_lin = plt.subplots(figsize=lin_figsize, dpi=120)
     
     if not lineament_df.empty:
         for lin in lineament_df['geometry']:
@@ -411,7 +420,6 @@ if map_output.get("all_drawings") is not None and len(map_output["all_drawings"]
     ax_lin.set_title("Clipped Structural Features")
     ax_lin.set_xlabel("Longitude"); ax_lin.set_ylabel("Latitude")
     ax_lin.grid(True, alpha=0.6)
-    
     ax_lin.set_xlim([minx, maxx])
     ax_lin.set_ylim([miny, maxy])
     ax_lin.set_aspect('equal', adjustable='box')
