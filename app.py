@@ -23,7 +23,7 @@ st.set_page_config(page_title="Geohydra", layout="wide")
 if "map_key" not in st.session_state:
     st.session_state.map_key = 0
 
-st.title("🌊 Geohydra")
+st.title("🌊 GW Potential")
 st.markdown("**Developed by:** Dhanashri Choudhary | ✉️ choudharydhanashri10@gmail.com")
 st.markdown("Automated Geological & Hydrogeological Analysis Portal")
 st.divider()
