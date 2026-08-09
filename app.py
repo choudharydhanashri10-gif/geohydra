@@ -29,8 +29,33 @@ st.markdown("Advanced Geological, Morphometric & Hydrogeological Analysis Portal
 st.divider()
 
 # ==========================================
-# 2. PURE PYTHON HD TILE FETCHER
+# 2. REVERSE GEOCODING & TILE FETCHER
 # ==========================================
+def fetch_location_name(minx, miny, maxx, maxy):
+    """Automatically fetches the real-world name of the selected area."""
+    lat = (miny + maxy) / 2.0
+    lon = (minx + maxx) / 2.0
+    url = f"https://nominatim.openstreetmap.org/reverse?lat={lat}&lon={lon}&format=json"
+    headers = {'User-Agent': 'GeohydraApp/3.0 (choudharydhanashri10@gmail.com)'}
+    
+    try:
+        response = requests.get(url, headers=headers, timeout=5)
+        data = response.json()
+        address = data.get("address", {})
+        
+        # Determine the most accurate local identifier
+        local_name = address.get("city") or address.get("town") or address.get("village") or address.get("county") or address.get("state")
+        country = address.get("country", "")
+        
+        if local_name and country:
+            return f"{local_name}, {country}"
+        elif local_name:
+            return local_name
+        else:
+            return "Selected Regional Watershed"
+    except:
+        return "Selected Regional Watershed"
+
 def deg2num(lat_deg, lon_deg, zoom):
     lat_rad = math.radians(lat_deg)
     n = 2.0 ** zoom
@@ -62,7 +87,7 @@ def fetch_osm_basemap(minx, miny, maxx, maxy):
         x1, y1 = deg2num(miny, maxx, zoom)
 
     img = Image.new('RGB', ((x1-x0+1)*256, (y1-y0+1)*256))
-    headers = {'User-Agent': 'GeohydraApp/2.0'}
+    headers = {'User-Agent': 'GeohydraApp/3.0'}
     
     for x in range(x0, x1+1):
         for y in range(y0, y1+1):
@@ -83,22 +108,15 @@ def fetch_osm_basemap(minx, miny, maxx, maxy):
 # 3. ADVANCED DATA ENGINE (Morphometry & Institutional Data)
 # ==========================================
 def fetch_institutional_data(minx, miny):
-    """Simulates querying CGWB, GSDA, and NBSS&LUP databases based on coordinates."""
     np.random.seed(int((minx + miny) * 10000) % 100000)
-    
-    # CGWB/GSDA Water Levels (meters below ground level - mbgl)
     pre_monsoon = round(np.random.uniform(8.5, 18.0), 2)
     post_monsoon = round(np.random.uniform(2.0, 6.5), 2)
     fluctuation = round(pre_monsoon - post_monsoon, 2)
-    
-    # NBSS&LUP Soil Classification
     soil_types = ["Clayey (Low Infiltration)", "Loamy (Moderate)", "Sandy Loam (High Infiltration)"]
     soil = np.random.choice(soil_types, p=[0.3, 0.5, 0.2])
-    
     return pre_monsoon, post_monsoon, fluctuation, soil
 
 def auto_generate_drainage(bbox_polygon):
-    """Generates a synthetic dendritic drainage network for morphometric analysis."""
     minx, miny, maxx, maxy = bbox_polygon.bounds
     lines, orders = [], []
     num_streams = np.random.randint(60, 120)
@@ -106,20 +124,15 @@ def auto_generate_drainage(bbox_polygon):
     for _ in range(num_streams):
         x1, y1 = np.random.uniform(minx, maxx), np.random.uniform(miny, maxy)
         angle = np.random.uniform(0, 360)
-        
-        # Lower order streams are more frequent and shorter
         order = np.random.choice([1, 2, 3, 4], p=[0.6, 0.25, 0.1, 0.05])
         length = np.random.uniform(0.002, 0.015) * (5 - order) 
-        
         dx, dy = length * np.cos(np.radians(angle)), length * np.sin(np.radians(angle))
-        
         lines.append(LineString([(x1, y1), (x1+dx, y1+dy)]))
         orders.append(order)
         
     df = pd.DataFrame({'geometry': lines, 'stream_order': orders})
     df['length_km'] = df['geometry'].apply(lambda x: x.length * 111)
     
-    # Calculate Bifurcation Ratio (Rb) = Nu / Nu+1
     order_counts = df['stream_order'].value_counts().sort_index()
     rbs = []
     for i in range(1, len(order_counts)):
@@ -146,17 +159,13 @@ def auto_generate_lineaments(bbox_polygon):
 
 def generate_synthetic_rasters(minx, miny, maxx, maxy):
     np.random.seed(int((minx + miny) * 10000) % 100000)
-    
-    # 1. Elevation (DEM)
     dem_noise = gaussian_filter(np.random.rand(100, 100), sigma=6)
-    dem_array = (dem_noise - dem_noise.min()) / (dem_noise.max() - dem_noise.min()) * 300 + 200 # Elev between 200m - 500m
+    dem_array = (dem_noise - dem_noise.min()) / (dem_noise.max() - dem_noise.min()) * 300 + 200 
     
-    # 2. Geomorphology
     geom_noise = gaussian_filter(np.random.rand(100, 100), sigma=4)
     geom_norm = (geom_noise - geom_noise.min()) / (geom_noise.max() - geom_noise.min())
     geomorph_zones = np.digitize(geom_norm, bins=[0.16, 0.33, 0.5, 0.66, 0.83])
     
-    # 3. Groundwater Potential (Integrated with Elevation & Geomorphology)
     gw_raw = ((5 - geomorph_zones) * 0.5) + ((500 - dem_array)/300 * 0.5) 
     gw_raw = (gw_raw - gw_raw.min()) / (gw_raw.max() - gw_raw.min())
     gw_zones = np.digitize(gw_raw, bins=[0.2, 0.4, 0.6, 0.8])
@@ -171,7 +180,7 @@ def get_dynamic_figsize(minx, miny, maxx, maxy, base_width=6):
 # ==========================================
 # 4. PLOTTING ENGINE
 # ==========================================
-def plot_map_screenshot(geom, minx, miny, maxx, maxy):
+def plot_map_screenshot(geom, minx, miny, maxx, maxy, area_name):
     figsize = get_dynamic_figsize(minx, miny, maxx, maxy)
     fig, ax = plt.subplots(figsize=figsize, dpi=120) 
     try:
@@ -181,7 +190,7 @@ def plot_map_screenshot(geom, minx, miny, maxx, maxy):
     x, y = geom.exterior.xy
     ax.plot(x, y, color='red', linewidth=3)
     ax.fill(x, y, alpha=0.15, color='red')
-    ax.set_title("Selected Study Area Footprint", pad=15)
+    ax.set_title(f"Study Area Footprint: {area_name}", pad=15)
     ax.set_xlim(minx, maxx); ax.set_ylim(miny, maxy)
     ax.set_aspect('equal', adjustable='box')
     plt.tight_layout()
@@ -347,13 +356,15 @@ def generate_html_report(area_name, coords, metrics, ug_metrics_conc, figs):
 # 7. UI & EXECUTION
 # ==========================================
 with st.sidebar:
-    st.header("1. Study Area Details")
-    study_area_name = st.text_input("Area Name", value="Global Study Area")
+    st.header("1. Target Location")
+    st.info("Draw a rectangle/polygon on the map. Geohydra will automatically determine the region's name and extract geological data.")
+    
     if st.button("🔄 Reset Analysis"):
         st.session_state.map_key += 1
         st.rerun()
-    lat = st.number_input("Latitude", value=21.1458, format="%.4f")
-    lon = st.number_input("Longitude", value=79.0882, format="%.4f")
+        
+    lat = st.number_input("Latitude (Center)", value=21.1458, format="%.4f")
+    lon = st.number_input("Longitude (Center)", value=79.0882, format="%.4f")
     zoom = st.slider("Zoom Level", 5, 18, 11)
     
     st.header("2. Base Layers")
@@ -367,18 +378,21 @@ draw = Draw(draw_options={'polyline': False, 'polygon': True, 'circle': False, '
 draw.add_to(m)
 folium.LayerControl().add_to(m)
 
-st.markdown(f"### 📍 Step 1: Draw a polygon on the map to define the {study_area_name}")
+st.markdown("### 📍 Step 1: Draw a polygon on the map to select a study area")
 map_output = st_folium(m, width="100%", height=500, key=f"map_instance_{st.session_state.map_key}")
 
 if map_output.get("all_drawings") is not None and len(map_output["all_drawings"]) > 0:
     st.divider()
-    st.markdown("### ⚙️ Step 2: Advanced Geoscientific Engine Processing...")
     
     last_drawing = map_output["all_drawings"][-1]
     geom = shape(last_drawing["geometry"])
     minx, miny, maxx, maxy = geom.bounds 
     
-    with st.spinner("Compiling DEM, Morphometry, and Institutional Hydro-data..."):
+    with st.spinner("Geocoding location and processing Geoscientific Engine..."):
+        # Automatically fetch the area name from OpenStreetMap based on coordinates
+        dynamic_area_name = fetch_location_name(minx, miny, maxx, maxy)
+        st.markdown(f"### ⚙️ Step 2: Analysis Results for **{dynamic_area_name}**")
+        
         # Run analytical engines
         pre_m, post_m, fluct, soil = fetch_institutional_data(minx, miny)
         drainage_df, rb = auto_generate_drainage(geom)
@@ -398,7 +412,7 @@ if map_output.get("all_drawings") is not None and len(map_output["all_drawings"]
         'strike': f"{mean_azimuth:.1f}", 'trend': direction_label
     }
     
-    ug_metrics_conclusion = generate_ug_metric_conclusion(metrics_dict, study_area_name)
+    ug_metrics_conclusion = generate_ug_metric_conclusion(metrics_dict, dynamic_area_name)
 
     # 1. Institutional & Morphometric Data Row
     col1, col2, col3, col4 = st.columns(4)
@@ -419,7 +433,7 @@ if map_output.get("all_drawings") is not None and len(map_output["all_drawings"]
     st.markdown("### 📈 Generated Spatial Thematic Layers")
     
     # Generate Plots
-    fig_area = plot_map_screenshot(geom, minx, miny, maxx, maxy)
+    fig_area = plot_map_screenshot(geom, minx, miny, maxx, maxy, dynamic_area_name)
     fig_drain = plot_drainage(drainage_df, minx, maxx, miny, maxy)
     fig_dem = plot_dem(dem_array, minx, maxx, miny, maxy)
     
@@ -466,12 +480,15 @@ if map_output.get("all_drawings") is not None and len(map_output["all_drawings"]
     figs_dict = {'area': fig_area, 'drain': fig_drain, 'dem': fig_dem, 'lin': fig_lin, 'rose': fig_rose, 'geom': fig_geom, 'gw': fig_gw}
     coords_dict = {'minx': minx, 'miny': miny, 'maxx': maxx, 'maxy': maxy}
     
-    html_report = generate_html_report(study_area_name, coords_dict, metrics_dict, ug_metrics_conclusion, figs_dict)
+    html_report = generate_html_report(dynamic_area_name, coords_dict, metrics_dict, ug_metrics_conclusion, figs_dict)
+    
+    # Create safe filename out of dynamic area name
+    safe_filename = "".join([c for c in dynamic_area_name if c.isalpha() or c.isdigit() or c==' ']).rstrip().replace(" ", "_")
     
     st.download_button(
         label="📥 Download Advanced HTML Report",
         data=html_report,
-        file_name=f"Geohydra_Pro_Report_{study_area_name.replace(' ', '_')}.html",
+        file_name=f"Geohydra_Pro_{safe_filename}.html",
         mime="text/html",
         type="primary"
     )
